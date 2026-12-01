@@ -681,6 +681,10 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _utc_today_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
 def empirical_track(valid: list[sl.Result]) -> dict[str, Any]:
     """Build the empirical / wet-lab track without touching formal verified/solved status.
 
@@ -859,7 +863,7 @@ def empirical_track(valid: list[sl.Result]) -> dict[str, Any]:
     for row in problems:
         status_counts[row["empirical_status"]] = status_counts.get(row["empirical_status"], 0) + 1
     return {
-        "updated_at": _utc_now_iso(),
+        "updated_at": _utc_today_iso(),
         "note": (
             "Empirical / wet-lab verification track. Formal Lean 4 and machine-verified "
             "'solved' status is unchanged: a testable prediction, in-silico candidate, or "

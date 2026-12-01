@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import build_community as bc
 import submission_lib as sl
 
+ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ISO_UTC_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
 
@@ -33,7 +34,7 @@ class WetLabPageAndExportTests(unittest.TestCase):
             emp = bc.empirical_track([])
             exp = bc.wetlab_export([], empirical=emp, seed_path=missing_seed)
 
-        self.assertRegex(emp["updated_at"], ISO_UTC_RE)
+        self.assertRegex(emp["updated_at"], ISO_DATE_RE)
         self.assertNotEqual(emp["updated_at"], "2026-11-28")
         self.assertRegex(exp["generated_at"], ISO_UTC_RE)
         self.assertIn("not lab results", exp["note"].lower())
