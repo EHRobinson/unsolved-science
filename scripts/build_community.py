@@ -35,6 +35,7 @@ import os
 import pathlib
 import sys
 from collections import Counter
+from datetime import datetime, timezone
 from typing import Any
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -50,7 +51,10 @@ GRAVEYARD_PATH = WEB_DATA / "graveyard.json"
 LEADERBOARD_PATH = WEB_DATA / "leaderboard.json"
 VERIFIED_PATH = WEB_DATA / "verified.json"
 EMPIRICAL_PATH = WEB_DATA / "empirical_track.json"
+WETLAB_EXPORT_PATH = WEB_DATA / "wetlab_export.json"
+WETLAB_SEED_PATH = ROOT / "seed" / "wetlab_candidates.json"
 BENCHMARK_PATH = WEB_DATA / "benchmark.json"
+LICENSE_DATA_URL = "https://github.com/Okidoki9903/unsolved-science/blob/main/LICENSE-DATA"
 STATEMENT_REVIEWS_PATH = WEB_DATA / "statement_reviews.json"
 MAINTAINERS_PATH = WEB_DATA / "maintainers.json"
 BENCHMARK_MIN_SUBMISSIONS = 3  # models with fewer declared submissions are grouped as "other"
@@ -673,6 +677,10 @@ def _submission_id(path: str) -> str:
     return f"{p.parent.name}/{p.stem}"
 
 
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def empirical_track(valid: list[sl.Result]) -> dict[str, Any]:
     """Build the empirical / wet-lab track without touching formal verified/solved status.
 
@@ -682,6 +690,7 @@ def empirical_track(valid: list[sl.Result]) -> dict[str, Any]:
     """
     catalog = sl.catalog()
     predictions: list[dict[str, Any]] = []
+    cell_response_predictions: list[dict[str, Any]] = []
     confirmations: list[dict[str, Any]] = []
     pred_by_id: dict[str, dict[str, Any]] = {}
     by_problem: dict[str, dict[str, Any]] = {}
@@ -698,6 +707,7 @@ def empirical_track(valid: list[sl.Result]) -> dict[str, Any]:
             "subfield": prob.get("subfield") or "",
             "empirical_status": "open",
             "prediction_ids": [],
+            "cell_response_ids": [],
             "confirmation_ids": [],
         }
         by_problem[pid] = row
@@ -717,12 +727,41 @@ def empirical_track(valid: list[sl.Result]) -> dict[str, Any]:
         if not pid:
             continue
         card = data.get("prediction_card") if isinstance(data.get("prediction_card"), dict) else None
-        if ctype == "wet_lab_prediction" or (card and (ctype == "wet_lab_prediction" or sl.is_empirical_problem(catalog.get(pid)))):
-            if card and all(card.get(k) for k in ("prediction", "falsification_criterion", "minimal_protocol")):
+        has_complete_card = bool(card and all(card.get(k) for k in ("prediction", "falsification_criterion", "minimal_protocol")))
+        if ctype == "cell_response_prediction":
+            sid = _submission_id(r.path)
+            cr = data.get("cell_response") if isinstance(data.get("cell_response"), dict) else {}
+            cr_entry = {
+                "id": sid,
+                "problem_id": pid,
+                "handle": data["github_handle"],
+                "agent": data.get("agent") or "",
+                "date": data.get("date") or "",
+                "summary": (data.get("summary") or "").strip(),
+                "model_id": cr.get("model_id") or "",
+                "model_revision": cr.get("model_revision") or "",
+                "cell_system": cr.get("cell_system") or "",
+                "perturbation_type": cr.get("perturbation_type") or "",
+                "perturbation": cr.get("perturbation") or "",
+                "artifact_hashes": cr.get("artifact_hashes") if isinstance(cr.get("artifact_hashes"), dict) else {},
+                "command": cr.get("command") or "",
+                "has_prediction_card": has_complete_card,
+                "submission_path": r.path,
+                "submission_url": BLOB_BASE + r.path,
+                "note": "Computational prediction, not a lab result; not for clinical use.",
+            }
+            cell_response_predictions.append(cr_entry)
+            row = ensure_problem(pid)
+            row["cell_response_ids"].append(sid)
+            bump(pid, "computational_candidates")
+        if ctype == "wet_lab_prediction" or (has_complete_card and (ctype in ("wet_lab_prediction", "cell_response_prediction") or sl.is_empirical_problem(catalog.get(pid)))):
+            if has_complete_card:
                 sid = _submission_id(r.path)
+                cr = data.get("cell_response") if isinstance(data.get("cell_response"), dict) else None
                 entry = {
                     "id": sid,
                     "problem_id": pid,
+                    "contribution_type": ctype,
                     "handle": data["github_handle"],
                     "agent": data.get("agent") or "",
                     "date": data.get("date") or "",
@@ -734,6 +773,16 @@ def empirical_track(valid: list[sl.Result]) -> dict[str, Any]:
                     "submission_url": BLOB_BASE + r.path,
                     "confirmations": [],
                 }
+                if cr:
+                    entry["cell_response"] = {
+                        "model_id": cr.get("model_id") or "",
+                        "model_revision": cr.get("model_revision") or "",
+                        "cell_system": cr.get("cell_system") or "",
+                        "perturbation_type": cr.get("perturbation_type") or "",
+                        "perturbation": cr.get("perturbation") or "",
+                        "artifact_hashes": cr.get("artifact_hashes") if isinstance(cr.get("artifact_hashes"), dict) else {},
+                        "command": cr.get("command") or "",
+                    }
                 predictions.append(entry)
                 pred_by_id[sid] = entry
                 row = ensure_problem(pid)
@@ -796,8 +845,10 @@ def empirical_track(valid: list[sl.Result]) -> dict[str, Any]:
     problems = [p for p in problems if p["empirical_status"] != "open"]
     for row in problems:
         row["prediction_ids"].sort()
+        row["cell_response_ids"].sort()
         row["confirmation_ids"].sort()
     predictions.sort(key=lambda e: (e["problem_id"], e["handle"].lower(), e["id"]))
+    cell_response_predictions.sort(key=lambda e: (e["problem_id"], e["handle"].lower(), e["id"]))
     confirmations.sort(key=lambda e: (e["problem_id"], e["handle"].lower(), e["id"]))
     status_counts = {
         "computational_candidates": 0,
@@ -807,9 +858,8 @@ def empirical_track(valid: list[sl.Result]) -> dict[str, Any]:
     }
     for row in problems:
         status_counts[row["empirical_status"]] = status_counts.get(row["empirical_status"], 0) + 1
-    dates = [e["date"] for e in predictions + confirmations if e.get("date")]
     return {
-        "updated_at": max(dates) if dates else SEED_DATE,
+        "updated_at": _utc_now_iso(),
         "note": (
             "Empirical / wet-lab verification track. Formal Lean 4 and machine-verified "
             "'solved' status is unchanged: a testable prediction, in-silico candidate, or "
@@ -819,13 +869,147 @@ def empirical_track(valid: list[sl.Result]) -> dict[str, Any]:
         ),
         "counts": {
             **status_counts,
+            "cell_response_predictions": len(cell_response_predictions),
             "predictions": len(predictions),
             "confirmations": len(confirmations),
             "problems_in_track": len(problems),
         },
         "problems": problems,
+        "cell_response_predictions": cell_response_predictions,
         "predictions": predictions,
         "confirmations": confirmations,
+    }
+
+
+def _load_wetlab_seed(seed_path: pathlib.Path = WETLAB_SEED_PATH) -> list[dict[str, Any]]:
+    if not seed_path.is_file():
+        return []
+    try:
+        raw = json.loads(seed_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return []
+    rows = raw.get("candidates") if isinstance(raw, dict) else None
+    return [r for r in rows if isinstance(r, dict) and r.get("problem_id")] if isinstance(rows, list) else []
+
+
+def wetlab_export(
+    valid: list[sl.Result],
+    empirical: dict[str, Any] | None = None,
+    seed_path: pathlib.Path = WETLAB_SEED_PATH,
+) -> dict[str, Any]:
+    """Build deploy-generated web/data/wetlab_export.json for /wet-lab/ and external lab partners.
+
+    Generated at deploy time only; never hand-edited or committed in submission PRs.
+    """
+    emp = empirical if empirical is not None else empirical_track(valid)
+    cat = sl.catalog()
+    seed_rows = _load_wetlab_seed(seed_path)
+    seed_by_pid = {r["problem_id"]: r for r in seed_rows}
+
+    emp_status_by_pid = {p["problem_id"]: p["empirical_status"] for p in emp.get("problems", [])}
+    cr_by_pid: dict[str, list[dict[str, Any]]] = {}
+    for cr in emp.get("cell_response_predictions", []):
+        cr_by_pid.setdefault(cr["problem_id"], []).append({
+            "id": cr["id"],
+            "handle": cr["handle"],
+            "date": cr["date"],
+            "model_id": cr.get("model_id") or "",
+            "model_revision": cr.get("model_revision") or "",
+            "cell_system": cr.get("cell_system") or "",
+            "perturbation_type": cr.get("perturbation_type") or "",
+            "perturbation": cr.get("perturbation") or "",
+            "artifact_hashes": cr.get("artifact_hashes") or {},
+            "command": cr.get("command") or "",
+            "has_prediction_card": bool(cr.get("has_prediction_card")),
+            "submission_url": cr["submission_url"],
+        })
+
+    preds_by_pid: dict[str, list[dict[str, Any]]] = {}
+    for p in emp.get("predictions", []):
+        preds_by_pid.setdefault(p["problem_id"], []).append(p)
+
+    confs_by_pid: dict[str, list[dict[str, Any]]] = {}
+    for c in emp.get("confirmations", []):
+        confs_by_pid.setdefault(c["problem_id"], []).append(c)
+
+    candidates: list[dict[str, Any]] = []
+    for row in sorted(seed_rows, key=lambda r: r["problem_id"]):
+        pid = row["problem_id"]
+        prob = cat.get(pid) or {}
+        stmt = str(prob.get("statement") or "").strip()
+        excerpt = (stmt[:280].rstrip() + "...") if len(stmt) > 280 else stmt
+        candidates.append({
+            "problem_id": pid,
+            "title": prob.get("title") or pid,
+            "domain": prob.get("domain") or "",
+            "field": prob.get("field") or "",
+            "statement_excerpt": excerpt,
+            "target": row.get("target") or "",
+            "assay_type": row.get("assay_type") or "",
+            "cost_class": row.get("cost_class") or "",
+            "cost_justification": row.get("cost_justification") or "",
+            "reason": row.get("reason") or "",
+            "source": row.get("source") or "",
+            "empirical_status": emp_status_by_pid.get(pid, "open"),
+            "problem_url": f"https://unsolvedscience.org/problems/#{pid}",
+            "cell_response_predictions": cr_by_pid.get(pid, []),
+            "predictions": preds_by_pid.get(pid, []),
+            "confirmations": confs_by_pid.get(pid, []),
+        })
+
+    export_predictions: list[dict[str, Any]] = []
+    for p in emp.get("predictions", []):
+        pid = p["problem_id"]
+        srow = seed_by_pid.get(pid) or {}
+        cr = p.get("cell_response") if isinstance(p.get("cell_response"), dict) else {}
+        export_predictions.append({
+            **p,
+            "empirical_status": emp_status_by_pid.get(pid, "wet_lab_ready"),
+            "target": srow.get("target") or "",
+            "assay_type": srow.get("assay_type") or "",
+            "cost_class": srow.get("cost_class") or "",
+            "cell_system": cr.get("cell_system") or "",
+            "perturbation_type": cr.get("perturbation_type") or "",
+            "perturbation": cr.get("perturbation") or "",
+            "linked_in_silico": cr_by_pid.get(pid, []),
+            "license_data": LICENSE_DATA_URL,
+            "note": "Computational prediction, not a lab result; not for clinical use.",
+        })
+
+    export_confirmations: list[dict[str, Any]] = []
+    for c in emp.get("confirmations", []):
+        pid = c["problem_id"]
+        srow = seed_by_pid.get(pid) or {}
+        export_confirmations.append({
+            **c,
+            "assay_type": srow.get("assay_type") or "",
+            "cost_class": srow.get("cost_class") or "",
+            "license_data": LICENSE_DATA_URL,
+        })
+
+    emp_counts = emp.get("counts", {})
+    return {
+        "generated_at": _utc_now_iso(),
+        "license_data": LICENSE_DATA_URL,
+        "note": (
+            "Computational predictions are not lab results; not for clinical use. "
+            "Neither computational predictions nor lab confirmations change a problem's "
+            "formal machine-verified solved status."
+        ),
+        "counts": {
+            "candidates": len(candidates),
+            "cell_response_predictions": len(emp.get("cell_response_predictions", [])),
+            "predictions": len(export_predictions),
+            "confirmations": len(export_confirmations),
+            "computational_candidates": emp_counts.get("computational_candidates", 0),
+            "wet_lab_ready": emp_counts.get("wet_lab_ready", 0),
+            "experimentally_confirmed": emp_counts.get("experimentally_confirmed", 0),
+            "experimentally_refuted": emp_counts.get("experimentally_refuted", 0),
+        },
+        "candidates": candidates,
+        "cell_response_predictions": emp.get("cell_response_predictions", []),
+        "predictions": export_predictions,
+        "confirmations": export_confirmations,
     }
 
 
@@ -983,6 +1167,8 @@ def main() -> int:
     vf_changed = write_if_changed(VERIFIED_PATH, verified)
     empirical = empirical_track(valid)
     em_changed = write_if_changed(EMPIRICAL_PATH, empirical)
+    wetlab = wetlab_export(valid, empirical=empirical)
+    wl_changed = write_if_changed(WETLAB_EXPORT_PATH, wetlab)
     benchmark = model_benchmark(valid)
     bm_changed = write_if_changed(BENCHMARK_PATH, benchmark)
     print(f"Leaderboard: {len(people)} contributor(s) + {len(refs)} reference entries "
@@ -995,6 +1181,11 @@ def main() -> int:
           f"{empirical['counts']['predictions']} prediction(s), "
           f"{empirical['counts']['confirmations']} confirmation(s) "
           f"({'updated' if em_changed else 'unchanged'}); "
+          f"wet-lab export: {wetlab['counts']['candidates']} candidate(s), "
+          f"{wetlab['counts']['cell_response_predictions']} in-silico prediction(s), "
+          f"{wetlab['counts']['predictions']} card(s), "
+          f"{wetlab['counts']['confirmations']} confirmation(s) "
+          f"({'updated' if wl_changed else 'unchanged'}); "
           f"model benchmark: {benchmark['counts']['declared_submissions']} declared submission(s), "
           f"{benchmark['counts']['models']} model(s) ({'updated' if bm_changed else 'unchanged'}); "
           f"certificates {'Ed25519-signed' if signer.enabled else 'unsigned (SHA-256 only)'}; "
