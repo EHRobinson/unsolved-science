@@ -453,12 +453,9 @@ def sort_prs_by_lane(
     rules: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Order PRs strictly by priority lane (verified -> milestones/reductions -> dead_ends -> spec_audits),
-    oldest PR first within each lane."""
+    preserving relative order within each lane (stable sort)."""
     cfg = rules or load_queue_rules()
     return sorted(
         prs,
-        key=lambda pr: (
-            lane_priority(classify_pr_lane(pr, rules=cfg), cfg),
-            int(pr.get("number") or 0),
-        ),
+        key=lambda pr: lane_priority(classify_pr_lane(pr, rules=cfg), cfg),
     )
