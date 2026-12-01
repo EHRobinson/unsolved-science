@@ -2374,14 +2374,14 @@ function renderWetLab() {
     : `<p class="vf-empty">No reviewed wet-lab candidates seeded yet.</p>`;
 
   const inSilicoHtml = inSilico.length
-    ? `<div class="wl-list">${inSilico.map(r => `
+    ? `<div class="wl-list">${inSilico.map(item => `
         <article class="wl-card">
           <div class="wl-card-head">
-            <a class="wl-prob-link" href="${problemHref(r.problem_id)}"><strong>${esc(r.problem_id)}</strong></a>
+            <a class="wl-prob-link" href="${problemHref(item.problem_id)}"><strong>${esc(item.problem_id)}</strong></a>
             <span class="wl-badge">In-silico · Not a lab result</span>
           </div>
-          <p>${esc(r.summary || "")}</p>
-          <p class="lb-note">Model: <code>${esc(r.model_id || "")}</code>${r.model_revision ? ` @ <code>${esc(String(r.model_revision).slice(0, 12))}</code>` : ""} · Cell system: ${esc(r.cell_system || "—")} · By ${esc(r.handle || "")} (${esc(r.date || "")}) · <a href="${esc(r.submission_url || "#")}" target="_blank" rel="noopener">Submission ↗</a></p>
+          <p>${esc(item.summary || "")}</p>
+          <p class="lb-note">Engine: <code>${esc(item.model_id || "")}</code>${item.model_revision ? ` @ <code>${esc(String(item.model_revision).slice(0, 12))}</code>` : ""} · Cell system: ${esc(item.cell_system || "—")} · By ${esc(item.handle || "")} (${esc(item.date || "")}) · <a href="${esc(item.submission_url || "#")}" target="_blank" rel="noopener">Submission ↗</a></p>
         </article>`).join("")}</div>`
     : `<p class="vf-empty">No merged computational cell-response predictions yet. Computational predictions are not lab results.</p>`;
 
