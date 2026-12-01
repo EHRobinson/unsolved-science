@@ -147,6 +147,12 @@ jobs:
       - name: Empirical / wet-lab track (prediction cards, lab confirmations, backwards compatibility, UI hooks)
         run: python tests/test_empirical_track.py
 
+      - name: Cell-response prediction schema, provenance, hash, and honesty checks (no GPU / no weight download)
+        run: python tests/test_cell_response_prediction.py
+
+      - name: CellGemma local reproducibility kit (prompt format, CLI flags, graceful missing-weights exit)
+        run: python tests/test_cellgemma_kit.py
+
       - name: Wet-lab candidate readiness criteria and reviewed seed table
         run: |
           python tools/wetlab_readiness.py --check
